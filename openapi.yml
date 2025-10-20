@@ -1,0 +1,911 @@
+openapi: 3.1.0
+info:
+  title: RealEstate KSA API
+  version: 1.0.0
+  description: >
+    Core APIs for listings, search (map & drive-time), REGA ad-license compliance,
+    verification, buyer requests, chat, rentals (Ejar-aware), and analytics.
+servers:
+  - url: https://api.yourdomain.sa/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: Search
+  - name: Listings
+  - name: AdLicenses
+  - name: Verification
+  - name: BuyerRequests
+  - name: Matches
+  - name: Chat
+  - name: Rentals
+  - name: Analytics
+
+paths:
+  /search:
+    get:
+      tags: [Search]
+      summary: Search listings with filters and optional map geometry
+      parameters:
+        - in: query
+          name: q
+          schema: { type: string }
+        - in: query
+          name: purpose
+          schema: { $ref: '#/components/schemas/ListingPurpose' }
+        - in: query
+          name: category
+          schema: { $ref: '#/components/schemas/ListingCategory' }
+        - in: query
+          name: minPrice
+          schema: { type: integer, minimum: 0 }
+        - in: query
+          name: maxPrice
+          schema: { type: integer, minimum: 0 }
+        - in: query
+          name: beds
+          schema: { type: integer, minimum: 0 }
+        - in: query
+          name: baths
+          schema: { type: integer, minimum: 0 }
+        - in: query
+          name: furnished
+          schema: { type: boolean }
+        - in: query
+          name: bbox
+          description: "minLng,minLat,maxLng,maxLat"
+          schema: { type: string }
+        - in: query
+          name: polygon
+          description: "GeoJSON Polygon (URL-encoded) or WKT"
+          schema: { type: string }
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, default: 1 }
+        - in: query
+          name: pageSize
+          schema: { type: integer, minimum: 1, maximum: 100, default: 24 }
+        - in: query
+          name: sort
+          schema:
+            type: string
+            enum: [relevance, price_asc, price_desc, newest]
+      responses:
+        '200':
+          description: Paginated search results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResponse'
+
+  /search/isochrone:
+    post:
+      tags: [Search]
+      summary: Drive-time reachable area and matching listings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [origin, minutes]
+              properties:
+                origin:
+                  type: object
+                  required: [lat, lng]
+                  properties:
+                    lat: { type: number, format: float }
+                    lng: { type: number, format: float }
+                minutes:
+                  type: integer
+                  minimum: 1
+                  maximum: 120
+                profile:
+                  type: string
+                  enum: [driving, walking, cycling]
+                  default: driving
+      responses:
+        '200':
+          description: Isochrone polygon and matching listing IDs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  polygon: { type: object, description: "GeoJSON Polygon" }
+                  listingIds:
+                    type: array
+                    items: { type: string }
+
+  /listings:
+    post:
+      tags: [Listings]
+      summary: Create a listing (requires valid ad license before activation)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListingCreate'
+      responses:
+        '201':
+          description: Listing created (may be DRAFT until license attached)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Listing' }
+
+  /listings/{id}:
+    get:
+      tags: [Listings]
+      summary: Get a listing by ID
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Listing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Listing' }
+
+  /ad-licenses/attach:
+    post:
+      tags: [AdLicenses]
+      summary: Attach a REGA ad license to a listing (publish gate)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [listingId, number, holderName, expiresAt]
+              properties:
+                listingId: { type: string }
+                number: { type: string }
+                holderName: { type: string }
+                issuer: { type: string, default: "REGA" }
+                issuedAt: { type: string, format: date-time }
+                expiresAt: { type: string, format: date-time }
+      responses:
+        '200':
+          description: License attached
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdLicense' }
+        '422':
+          description: Invalid or expired license
+
+  /ad-licenses:
+    get:
+      tags: [AdLicenses]
+      summary: List known ad licenses and their expiry metadata
+      responses:
+        '200':
+          description: Licenses
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdLicense'
+
+  /ad-licenses/{number}/status:
+    get:
+      tags: [AdLicenses]
+      summary: Check ad license status (mock until REGA API is available)
+      parameters:
+        - in: path
+          name: number
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: License status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  number: { type: string }
+                  status:
+                    type: string
+                    enum: [ACTIVE, EXPIRED, REVOKED]
+                  holderName: { type: string }
+
+  /insights/summary:
+    get:
+      tags: [Analytics]
+      summary: Marketplace summary (totals, pricing, districts, recommendations)
+      responses:
+        '200':
+          description: Aggregated metrics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarketplaceSummary'
+
+  /listings/{id}/verification-docs:
+    post:
+      tags: [Verification]
+      summary: Upload a verification document for a listing
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, url]
+              properties:
+                kind: { type: string, enum: [TITLE_DEED, AUTHORIZATION, LOCATION_PROOF, OTHER] }
+                url: { type: string, format: uri }
+      responses:
+        '201':
+          description: Document created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationDocument' }
+
+  /listings/{id}/verify:
+    post:
+      tags: [Verification]
+      summary: Approve or reject verification
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [APPROVE, REJECT] }
+                notes: { type: string }
+      responses:
+        '200':
+          description: Verification updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Listing' }
+
+  /buyer-requests:
+    post:
+      tags: [BuyerRequests]
+      summary: Create a buyer/tenant request
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BuyerRequestCreate' }
+      responses:
+        '201':
+          description: BuyerRequest created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BuyerRequest' }
+
+  /buyer-requests/{id}:
+    get:
+      tags: [BuyerRequests]
+      summary: Get a buyer request by ID
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: BuyerRequest
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BuyerRequest' }
+
+  /buyer-requests/{id}/matches:
+    get:
+      tags: [Matches]
+      summary: Get matches for a buyer request
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Matches
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/RequestMatch' }
+
+  /client-profiles:
+    get:
+      tags: [BuyerRequests]
+      summary: List client profiles captured via concierge and inbound flows
+      responses:
+        '200':
+          description: Client profiles
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/ClientProfile' }
+    post:
+      tags: [BuyerRequests]
+      summary: Create a client profile and preference brief
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientProfileCreate'
+      responses:
+        '201':
+          description: Client profile created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientProfile' }
+
+  /client-profiles/{id}/status:
+    patch:
+      tags: [BuyerRequests]
+      summary: Update the pipeline status for a client profile
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { $ref: '#/components/schemas/ClientProfileStatus' }
+                contactedAt: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Updated client profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientProfile' }
+
+  /agent-engagements:
+    get:
+      tags: [BuyerRequests]
+      summary: List scheduled and completed engagements between agents and clients
+      responses:
+        '200':
+          description: Engagements
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/AgentEngagement' }
+    post:
+      tags: [BuyerRequests]
+      summary: Schedule an engagement with a client
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentEngagementCreate'
+      responses:
+        '201':
+          description: Engagement scheduled
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentEngagement' }
+
+  /campaigns:
+    get:
+      tags: [Analytics]
+      summary: List marketing campaigns supporting lead generation
+      responses:
+        '200':
+          description: Campaigns
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/MarketingCampaign' }
+    post:
+      tags: [Analytics]
+      summary: Create or update a marketing campaign
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarketingCampaignUpsert'
+      responses:
+        '201':
+          description: Campaign created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketingCampaign' }
+        '200':
+          description: Campaign updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketingCampaign' }
+
+  /matches/{id}/respond:
+    post:
+      tags: [Matches]
+      summary: Broker responds to a match with a proposal or message
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message: { type: string }
+                listingId: { type: string }
+      responses:
+        '200':
+          description: Response recorded
+
+  /chats/threads:
+    get:
+      tags: [Chat]
+      summary: List my chat threads
+      responses:
+        '200':
+          description: Threads
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ChatThread' }
+    post:
+      tags: [Chat]
+      summary: Create a chat thread for a listing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [listingId, otherUserId]
+              properties:
+                listingId: { type: string }
+                otherUserId: { type: string }
+      responses:
+        '201':
+          description: Thread created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatThread' }
+
+  /chats/threads/{id}/messages:
+    post:
+      tags: [Chat]
+      summary: Send a message to a thread
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text: { type: string }
+                mediaUrl: { type: string, format: uri }
+      responses:
+        '201':
+          description: Message sent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatMessage' }
+
+  /rental-contracts:
+    post:
+      tags: [Rentals]
+      summary: Create a rental contract record (Ejar-aware)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RentalContractCreate' }
+      responses:
+        '201':
+          description: RentalContract created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RentalContract' }
+
+  /rental-contracts/{id}/renewals:
+    post:
+      tags: [Rentals]
+      summary: Attempt a renewal (blocks Riyadh rent increase during freeze)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [proposedRent]
+              properties:
+                proposedRent: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: Renewal accepted
+        '422':
+          description: RENT_FREEZE for Riyadh during 2025-09-25 → 2030-09-25
+
+  /analytics/districts/{id}:
+    get:
+      tags: [Analytics]
+      summary: Price trends & KPIs for a district
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Trends
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DistrictTrends' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    ListingPurpose:
+      type: string
+      enum: [SALE, RENT]
+    ListingCategory:
+      type: string
+      enum: [APARTMENT, VILLA, LAND, OFFICE, RETAIL, WAREHOUSE, FARM, CHALET, OTHER]
+
+    PlatformLanguage:
+      type: string
+      enum: [ar, en]
+
+    ClientProfileStatus:
+      type: string
+      enum: [NEW, CONTACTED, QUALIFIED, PROPOSAL, CLOSED]
+
+    EngagementChannel:
+      type: string
+      enum: [CALL, WHATSAPP, MEETING, EMAIL]
+
+    EngagementOutcome:
+      type: string
+      enum: [PENDING, COMPLETED]
+
+    CampaignChannel:
+      type: string
+      enum: [SMS, WHATSAPP, SOCIAL, EMAIL]
+
+    CampaignStatus:
+      type: string
+      enum: [PLANNED, ACTIVE, COMPLETED]
+
+    Listing:
+      type: object
+      properties:
+        id: { type: string }
+        purpose: { $ref: '#/components/schemas/ListingPurpose' }
+        category: { $ref: '#/components/schemas/ListingCategory' }
+        price: { type: integer }
+        beds: { type: integer, nullable: true }
+        baths: { type: integer, nullable: true }
+        areaSqm: { type: number, nullable: true }
+        lat: { type: number }
+        lng: { type: number }
+        districtId: { type: string, nullable: true }
+        adLicenseId: { type: string, nullable: true }
+        verifiedAt: { type: string, format: date-time, nullable: true }
+        media: { type: object, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    ListingCreate:
+      allOf:
+        - $ref: '#/components/schemas/Listing'
+      required: [purpose, category, price, lat, lng]
+
+    AdLicense:
+      type: object
+      properties:
+        id: { type: string }
+        number: { type: string }
+        holderName: { type: string }
+        issuer: { type: string }
+        issuedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        status:
+          type: string
+          enum: [ACTIVE, EXPIRED, REVOKED]
+        listingId: { type: string, nullable: true }
+        brokerId: { type: string, nullable: true }
+
+    LicenseAlert:
+      type: object
+      properties:
+        id: { type: string }
+        number: { type: string }
+        holderName: { type: string }
+        status:
+          type: string
+          enum: [ACTIVE, EXPIRED, REVOKED]
+        expiresAt: { type: string, format: date-time }
+        listingId: { type: string, nullable: true }
+        daysUntilExpiry: { type: integer }
+
+    VerificationDocument:
+      type: object
+      properties:
+        id: { type: string }
+        listingId: { type: string }
+        kind: { type: string }
+        url: { type: string, format: uri }
+        status: { type: string, enum: [PENDING, APPROVED, REJECTED] }
+        notes: { type: string, nullable: true }
+
+    BuyerRequest:
+      type: object
+      properties:
+        id: { type: string }
+        userId: { type: string }
+        purpose: { $ref: '#/components/schemas/ListingPurpose' }
+        category: { $ref: '#/components/schemas/ListingCategory' }
+        minPrice: { type: integer, nullable: true }
+        maxPrice: { type: integer, nullable: true }
+        beds: { type: integer, nullable: true }
+        districts:
+          type: array
+          items: { type: string }
+        notes: { type: string, nullable: true }
+        status: { type: string, enum: [OPEN, MATCHED, CLOSED] }
+        createdAt: { type: string, format: date-time }
+
+    BuyerRequestCreate:
+      allOf:
+        - $ref: '#/components/schemas/BuyerRequest'
+      required: [purpose, category]
+
+    ClientProfile:
+      type: object
+      properties:
+        id: { type: string }
+        fullName: { type: string }
+        phone: { type: string }
+        email: { type: string, format: email, nullable: true }
+        preferredLanguage: { $ref: '#/components/schemas/PlatformLanguage' }
+        purpose: { $ref: '#/components/schemas/ListingPurpose' }
+        category: { $ref: '#/components/schemas/ListingCategory' }
+        budgetMin: { type: integer, nullable: true }
+        budgetMax: { type: integer, nullable: true }
+        preferredDistricts:
+          type: array
+          items: { type: string }
+        status: { $ref: '#/components/schemas/ClientProfileStatus' }
+        notes: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        lastContactAt: { type: string, format: date-time, nullable: true }
+
+    ClientProfileCreate:
+      allOf:
+        - $ref: '#/components/schemas/ClientProfile'
+      required: [fullName, phone, preferredLanguage, purpose, category]
+
+    AgentEngagement:
+      type: object
+      properties:
+        id: { type: string }
+        clientId: { type: string }
+        agentId: { type: string }
+        channel: { $ref: '#/components/schemas/EngagementChannel' }
+        summary: { type: string }
+        scheduledFor: { type: string, format: date-time }
+        outcome: { $ref: '#/components/schemas/EngagementOutcome' }
+        createdAt: { type: string, format: date-time }
+
+    AgentEngagementCreate:
+      type: object
+      required: [clientId, channel, summary, scheduledFor]
+      properties:
+        clientId: { type: string }
+        agentId: { type: string }
+        channel: { $ref: '#/components/schemas/EngagementChannel' }
+        summary: { type: string }
+        scheduledFor: { type: string, format: date-time }
+        outcome: { $ref: '#/components/schemas/EngagementOutcome', nullable: true }
+
+    RequestMatch:
+      type: object
+      properties:
+        id: { type: string }
+        requestId: { type: string }
+        listingId: { type: string, nullable: true }
+        brokerUserId: { type: string, nullable: true }
+        score: { type: number }
+        createdAt: { type: string, format: date-time }
+
+    ChatThread:
+      type: object
+      properties:
+        id: { type: string }
+        listingId: { type: string }
+        buyerId: { type: string }
+        brokerId: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    ChatMessage:
+      type: object
+      properties:
+        id: { type: string }
+        threadId: { type: string }
+        senderId: { type: string }
+        text: { type: string, nullable: true }
+        mediaUrl: { type: string, format: uri, nullable: true }
+        createdAt: { type: string, format: date-time }
+
+    RentalContract:
+      type: object
+      properties:
+        id: { type: string }
+        listingId: { type: string }
+        city: { type: string }
+        ejarId: { type: string, nullable: true }
+        ejarStatus: { type: string, enum: [PENDING, REGISTERED], nullable: true }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        monthlyRent: { type: integer }
+        freezeCheck: { type: boolean }
+
+    RentalContractCreate:
+      allOf:
+        - $ref: '#/components/schemas/RentalContract'
+      required: [listingId, city, startDate, endDate, monthlyRent]
+
+    DistrictTrends:
+      type: object
+      properties:
+        districtId: { type: string }
+        medianPrice: { type: number }
+        monthOnMonthDeltaPct: { type: number }
+        daysOnMarketMedian: { type: number }
+        series:
+          type: array
+          items:
+            type: object
+            properties:
+              month: { type: string, format: date }
+              medianPrice: { type: number }
+
+    Recommendation:
+      type: object
+      properties:
+        listingId: { type: string }
+        score: { type: number }
+        reason: { type: string }
+
+    MarketingCampaign:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        channel: { $ref: '#/components/schemas/CampaignChannel' }
+        status: { $ref: '#/components/schemas/CampaignStatus' }
+        objective: { type: string }
+        budget: { type: integer }
+        startDate: { type: string, format: date-time }
+        endDate: { type: string, format: date-time }
+        leadsGenerated: { type: integer }
+
+    MarketingCampaignUpsert:
+      allOf:
+        - $ref: '#/components/schemas/MarketingCampaign'
+      required: [name, channel, status, objective, budget, startDate, endDate]
+
+    MarketplaceSummary:
+      type: object
+      properties:
+        totals:
+          type: object
+          properties:
+            allListings: { type: integer }
+            activeListings: { type: integer }
+            draftListings: { type: integer }
+            unpublishedListings: { type: integer }
+            verifiedListings: { type: integer }
+        buyerRequests:
+          type: object
+          properties:
+            open: { type: integer }
+            matched: { type: integer }
+            closed: { type: integer }
+        clientPipeline:
+          type: object
+          properties:
+            total: { type: integer }
+            stages:
+              type: object
+              additionalProperties: { type: integer }
+        engagementPulse:
+          type: object
+          properties:
+            upcoming: { type: integer }
+            completedThisWeek: { type: integer }
+        campaignOverview:
+          type: object
+          properties:
+            active: { type: integer }
+            planned: { type: integer }
+            totalBudget: { type: number }
+        pricing:
+          type: object
+          properties:
+            minimum: { type: number, nullable: true }
+            maximum: { type: number, nullable: true }
+            median: { type: number, nullable: true }
+            average: { type: number, nullable: true }
+        expiringLicenses:
+          type: array
+          items: { $ref: '#/components/schemas/LicenseAlert' }
+        expiredLicenses:
+          type: array
+          items: { $ref: '#/components/schemas/LicenseAlert' }
+        topDistricts:
+          type: array
+          items:
+            type: object
+            properties:
+              districtId: { type: string }
+              activeListings: { type: integer }
+              averagePrice: { type: number, nullable: true }
+        recentListings:
+          type: array
+          items: { $ref: '#/components/schemas/Listing' }
+        recommendations:
+          type: array
+          items: { $ref: '#/components/schemas/Recommendation' }
