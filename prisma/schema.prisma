@@ -1,0 +1,194 @@
+// prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  // For PostGIS later: install extension via migration SQL.
+}
+
+enum ListingPurpose {
+  SALE
+  RENT
+}
+
+enum ListingCategory {
+  APARTMENT
+  VILLA
+  LAND
+  OFFICE
+  RETAIL
+  WAREHOUSE
+  FARM
+  CHALET
+  OTHER
+}
+
+enum LicenseStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+
+model User {
+  id              String   @id @default(cuid())
+  email           String   @unique
+  name            String?
+  role            String   // BUYER | BROKER | OWNER | ADMIN
+  phone           String?
+  whatsappNumber  String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  broker          Broker?
+  listings        Listing[] @relation("OwnerListings")
+}
+
+model Broker {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  falLicenseNo  String?
+  falValidUntil DateTime?
+
+  user          User     @relation(fields: [userId], references: [id])
+  adLicenses    AdLicense[]
+}
+
+model Listing {
+  id           String           @id @default(cuid())
+  ownerId      String
+  purpose      ListingPurpose
+  category     ListingCategory
+  price        Int
+  beds         Int?
+  baths        Int?
+  areaSqm      Float?
+  lat          Float
+  lng          Float
+  districtId   String?
+  languageCode String           @default("ar")
+  adLicenseId  String?
+  verifiedAt   DateTime?
+  media        Json?
+  status       String           @default("DRAFT") // DRAFT | ACTIVE | UNPUBLISHED
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  owner        User             @relation("OwnerListings", fields: [ownerId], references: [id])
+  adLicense    AdLicense?       @relation(fields: [adLicenseId], references: [id])
+  docs         VerificationDocument[]
+  threads      ChatThread[]
+  rentals      RentalContract[]
+
+  @@index([purpose, category, price])
+  @@index([lat, lng])
+}
+
+model AdLicense {
+  id         String        @id @default(cuid())
+  number     String        @unique
+  holderName String
+  issuer     String        @default("REGA")
+  issuedAt   DateTime
+  expiresAt  DateTime
+  status     LicenseStatus
+  listingId  String?       @unique
+  brokerId   String?
+
+  listing    Listing?      @relation(fields: [listingId], references: [id])
+  broker     Broker?       @relation(fields: [brokerId], references: [id])
+
+  @@index([status, expiresAt])
+}
+
+model VerificationDocument {
+  id        String   @id @default(cuid())
+  listingId String
+  kind      String
+  url       String
+  status    String   @default("PENDING") // PENDING | APPROVED | REJECTED
+  notes     String?
+
+  listing   Listing  @relation(fields: [listingId], references: [id])
+  createdAt DateTime @default(now())
+}
+
+model BuyerRequest {
+  id         String           @id @default(cuid())
+  userId     String
+  purpose    ListingPurpose
+  category   ListingCategory
+  minPrice   Int?
+  maxPrice   Int?
+  beds       Int?
+  districts  String[]         // district IDs or names
+  notes      String?
+  status     String           @default("OPEN") // OPEN | MATCHED | CLOSED
+  createdAt  DateTime         @default(now())
+
+  user       User             @relation(fields: [userId], references: [id])
+  matches    RequestMatch[]
+}
+
+model RequestMatch {
+  id           String   @id @default(cuid())
+  requestId    String
+  listingId    String?
+  brokerUserId String?
+  score        Float
+  createdAt    DateTime @default(now())
+
+  request      BuyerRequest @relation(fields: [requestId], references: [id])
+  listing      Listing?     @relation(fields: [listingId], references: [id])
+  brokerUser   User?        @relation(fields: [brokerUserId], references: [id])
+
+  @@index([requestId, score])
+}
+
+model ChatThread {
+  id        String   @id @default(cuid())
+  listingId String
+  buyerId   String
+  brokerId  String
+  createdAt DateTime @default(now())
+
+  listing   Listing  @relation(fields: [listingId], references: [id])
+  buyer     User     @relation("BuyerThreads", fields: [buyerId], references: [id])
+  broker    User     @relation("BrokerThreads", fields: [brokerId], references: [id])
+  messages  ChatMessage[]
+
+  @@index([buyerId, createdAt])
+  @@index([brokerId, createdAt])
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  threadId  String
+  senderId  String
+  text      String?
+  mediaUrl  String?
+  createdAt DateTime @default(now())
+
+  thread    ChatThread @relation(fields: [threadId], references: [id])
+  sender    User       @relation(fields: [senderId], references: [id])
+}
+
+model RentalContract {
+  id           String   @id @default(cuid())
+  listingId    String
+  city         String
+  ejarId       String?
+  ejarStatus   String?  // PENDING | REGISTERED
+  startDate    DateTime
+  endDate      DateTime
+  monthlyRent  Int
+  freezeCheck  Boolean  @default(true) // if city == Riyadh, block increases
+  createdAt    DateTime @default(now())
+
+  listing      Listing  @relation(fields: [listingId], references: [id])
+
+  @@index([city])
+}
